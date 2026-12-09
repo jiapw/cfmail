@@ -2204,6 +2204,9 @@ async function memberVisitor(c: any): Promise<{ s: any; who: Who | null }> {
   if (s.owner_id === user.id) return { s, who: null };
   const m = await c.env.DB.prepare('SELECT 1 AS ok FROM drive_share_members WHERE share_id=?1 AND user_id=?2').bind(s.id, user.id).first();
   if (!m) throw new HttpError(404, 'e_drive_share_not_found');
+  if (s.audience === 'internal' && !(s.domain_id
+    ? (await myDomains(c.env, user.id)).some((d) => d.id === s.domain_id)
+    : await sharesDomainWith(c.env, s.owner_id, user.id))) throw new HttpError(404, 'e_drive_share_not_found');
   return { s, who: { kind: 'user', id: user.id, name: `${user.name || ''} <${user.email}>`.trim() } };
 }
 
@@ -2211,26 +2214,34 @@ driveApp.post('/shares/:id/visit', async (c) => {
   const { s, who } = await memberVisitor(c);
   if (!who) return c.json({ id: null });
   const body = await c.req.json<any>().catch(() => ({}));
-  return c.json(await startVisit(c.env, c.req.raw, s.id, who, body.hints));
+  return c.json(await startVisit(c.env, c.req.raw, s.id, who, body.hints, String(body.resume || '')));
 });
 
 driveApp.post('/shares/:id/visit/:vid/events', async (c) => {
   const { s, who } = await memberVisitor(c);
   if (!who) return c.json({ ok: true, n: 0 });
   const body = await c.req.json<any>().catch(() => ({}));
-  return c.json(await appendEvents(c.env, s.id, c.req.param('vid'), body.events));
+  return c.json(await appendEvents(c.env, s.id, c.req.param('vid'), who, body.events));
 });
 
 /** The sharer's side: every visit, then everything that happened in one.
  *  分享者这一边:每一次到访,然后是某一次里发生的一切。 */
+driveApp.post('/shares/:id/visits/clear', async (c) => {
+  const s = await ownShare(c);
+  await c.env.DB.prepare('DELETE FROM drive_share_visits WHERE share_id=?1').bind(s.id).run();
+  return c.json({ ok: true });
+});
+
 driveApp.get('/shares/:id/visits', async (c) => {
   const s = await ownShare(c);
-  return c.json({ visits: await listVisits(c.env, s.id) });
+  return c.json(await listVisits(c.env, s.id, c.req.query('before') || ''));
 });
 
 driveApp.get('/shares/:id/visits/:vid', async (c) => {
   const s = await ownShare(c);
-  return c.json(await visitEvents(c.env, s.id, c.req.param('vid')));
+  const after = Number(c.req.query('after') || 0);
+  if (!Number.isSafeInteger(after) || after < 0) throw new HttpError(400, 'e_bad_request');
+  return c.json(await visitEvents(c.env, s.id, c.req.param('vid'), after));
 });
 
 driveApp.get('/shared', async (c) => {
@@ -2439,13 +2450,13 @@ async function pubVisitor(c: any): Promise<{ s: any; who: Who }> {
 drivePubApp.post('/:token/visit', async (c) => {
   const { s, who } = await pubVisitor(c);
   const body = await c.req.json<any>().catch(() => ({}));
-  return c.json(await startVisit(c.env, c.req.raw, s.id, who, body.hints));
+  return c.json(await startVisit(c.env, c.req.raw, s.id, who, body.hints, String(body.resume || '')));
 });
 
 drivePubApp.post('/:token/visit/:vid/events', async (c) => {
-  const { s } = await pubVisitor(c);
+  const { s, who } = await pubVisitor(c);
   const body = await c.req.json<any>().catch(() => ({}));
-  return c.json(await appendEvents(c.env, s.id, c.req.param('vid'), body.events));
+  return c.json(await appendEvents(c.env, s.id, c.req.param('vid'), who, body.events));
 });
 
 drivePubApp.get('/:token/list', async (c) => {

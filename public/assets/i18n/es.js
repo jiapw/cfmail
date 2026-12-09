@@ -1704,4 +1704,9 @@ export default {
   e_meet_aud_queue_full: "Hay demasiadas solicitudes de palabra: inténtalo más tarde",
   e_meet_aud_gone: "Esa persona ya se ha ido",
   e_meet_host_absent: "El anfitrión no está en la sala, así que ahora nadie puede subir al escenario",
+  drv_eng_clear: "Borrar visitas",
+  drv_eng_clear_confirm: "¿Borrar todas las visitas de este enlace? No se puede deshacer.",
+  drv_eng_retention: "Las visitas se guardan durante 90 días. La duración solo cuenta el tiempo con la página visible.",
+  drv_eng_latest: "Visitas recientes",
+  drv_eng_more: "Más visitas",
 };

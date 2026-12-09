@@ -1704,4 +1704,9 @@ export default {
   e_meet_aud_queue_full: "Zu viele Wortmeldungen – bitte später erneut",
   e_meet_aud_gone: "Die Person ist bereits gegangen",
   e_meet_host_absent: "Der Host ist nicht im Raum, daher kann gerade niemand auf die Bühne",
+  drv_eng_clear: "Besuchsverlauf löschen",
+  drv_eng_clear_confirm: "Alle Besuche dieser Freigabe löschen? Dies kann nicht rückgängig gemacht werden.",
+  drv_eng_retention: "Besuche werden 90 Tage gespeichert. Die Dauer zählt nur die Zeit bei sichtbarer Seite.",
+  drv_eng_latest: "Neueste Besuche",
+  drv_eng_more: "Weitere Besuche",
 };

@@ -1704,4 +1704,9 @@ export default {
   e_meet_aud_queue_full: "Trop de demandes de parole — réessayez plus tard",
   e_meet_aud_gone: "La personne est déjà partie",
   e_meet_host_absent: "L'hôte n'est pas dans la salle : personne ne peut monter sur scène pour le moment",
+  drv_eng_clear: "Effacer les visites",
+  drv_eng_clear_confirm: "Supprimer toutes les visites de ce partage ? Cette action est irréversible.",
+  drv_eng_retention: "Les visites sont conservées 90 jours. La durée compte uniquement le temps où la page est visible.",
+  drv_eng_latest: "Visites récentes",
+  drv_eng_more: "Plus de visites",
 };

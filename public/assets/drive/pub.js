@@ -441,6 +441,7 @@ export async function renderPubShare(token, rest) {
     // Inside a share that watches, the visit begins before anything is drawn.
     // 在一条看着访客的分享里,到访在画出任何东西之前就开始了。
     if (head.track) await trackStart({ base: `/api/pub/${encodeURIComponent(token)}`, key: 'p:' + token });
+    else trackStop();
     // The watching view is its own page and does not want a listing behind it, so the share is
     // read first and the listing only if we are staying here.
     // 观看视图是它自己的一页,不需要背后垫着一份列表,

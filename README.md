@@ -47,10 +47,18 @@ Four peer subsystems behind one sign-in and one nav bar: **Mail**, **Forms**, **
 - **Thumbnails for everything / 全类型缩略图** — images, video frames, PDF first pages and text files all get one, generated in the browser at upload time.
   图片、视频抽帧、PDF 首页、文本文件都有缩略图,上传时在浏览器里生成。
 
+### Share visit history / 分享访问记录
+
+In Drive → Sharing Engagement, switch on tracking for an internal share or a public share with email verification. The owner can browse visits and their files/pages/playback/downloads. Visitors are told that access is recorded. Duration counts visible page time; returning after thirty minutes starts another visit, while an immediate reload by the same verified visitor continues it. Delivery retries are deduplicated. History is paginated, kept for 90 days, and can be cleared per share; deleting a share removes its history too.
+
+在「网盘 → 分享与互动」可为内部分享或要求邮箱验证的公开分享开启记录。所有者可浏览到访，以及打开的文件、页码、播放和下载；访问者会看到记录提示。停留时长只计页面可见时间，间隔超过 30 分钟另算一次访问；同一身份短时间刷新会续用。重试不会重复计数。记录支持分页、保留 90 天，可按分享手动清空，删除分享时也一并清除。
+
+Run `node --test scripts/test-share-tracking.mjs` for lifecycle, identity, retry, pagination and cleanup regression coverage.
+
 ### Forms / 表单
 
-- **Surveys and feedback sheets, answered by mail / 问卷与反馈表,答复以邮件送达** — design a form, hand out one permanent link, and every answer arrives in the inboxes you named as a message from the person who filled it in: their local time and time zone, the form version, their IP address with the country and city Cloudflare resolves it to, and every question with its answer. Nothing is stored anywhere else.
-  设计一份表单、发出一条永久链接,每份答复都以填写者的名义作为一封邮件送达你指定的收件箱:本地时间与时区、表单版本、IP 及 Cloudflare 解析出的国家和城市,以及每道题与答案。答复不另存于任何地方。
+- **Surveys and feedback sheets, answered by mail / 问卷与反馈表,答复以邮件送达** — design a form, hand out one permanent link, and every answer arrives in the inboxes you named as a message from the person who filled it in: their local time and time zone, the form version, their IP address with the country and city Cloudflare resolves it to, and every question with its answer. Keeping an additional copy is a per-form choice.
+  设计一份表单、发出一条永久链接,每份答复都以填写者的名义作为一封邮件送达你指定的收件箱:本地时间与时区、表单版本、IP 及 Cloudflare 解析出的国家和城市,以及每道题与答案。是否额外保存答复由每份表单的设置决定。
 - **Fourteen question types / 十四种题型** — short and long text, yes/no, single and multiple choice (each option with its own explanation), whole and decimal numbers, date, country, address, one or several files, one or several images. Every question can carry an explanation behind a **?** button.
   单行/多行文本、是/否、单选/多选(每个选项可带解释)、整数/小数、日期、国家、地址、单个/多个文件、单张/多张图片。每道题都可以带一个点 **?** 展开的解释。
 - **Public or internal / 公开或内部** — a public form takes a name and an email address, optionally proven by a code at submit time; an internal form is for signed-in members and fills their address in for them.
@@ -786,8 +794,8 @@ Command-line import / 命令行导入:
   网盘预览沿用同一套规则:HTML/MHTML 进无脚本无联网的全沙箱框架,SVG 一律当图片,猜错文件 id 返回 404 而不是 403 —— 分享链接不会泄露背后有什么。
 - Archive passwords are used in the tab and never sent: the key derivation and the cipher both run in the browser through WebCrypto.
   压缩包密码只在标签页内使用、从不外发:密钥派生与解密都在浏览器里经 WebCrypto 完成。
-- **No IP addresses are logged** anywhere in the application layer.
-  **应用层任何地方都不记录 IP。**
+- **IP collection is limited to submitted forms and explicitly tracked shares.** Tracked share history includes identity, IP and approximate location, stays in your D1 for 90 days, and is visible only to the share owner.
+  **IP 仅用于已提交的表单和明确开启记录的分享。** 分享记录包含身份、IP 与大致位置，在你自己的 D1 保留 90 天，仅分享所有者可查看。
 - Google Fonts are proxied **server-side** — the browser never contacts Google, so no visitor IP reaches them.
   Google Fonts 走**服务端代理**,浏览器从不直连,访客 IP 不会到达对方。
 

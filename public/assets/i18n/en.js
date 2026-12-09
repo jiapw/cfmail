@@ -1704,4 +1704,9 @@ export default {
   e_meet_aud_queue_full: "Too many people are waiting to speak — try again later",
   e_meet_aud_gone: "They have already left",
   e_meet_host_absent: "The host is not in the room, so nobody can go on stage right now",
+  drv_eng_clear: "Clear visit history",
+  drv_eng_clear_confirm: "Delete all visit history for this share? This cannot be undone.",
+  drv_eng_retention: "Visit history is kept for 90 days. Duration counts only time with the page visible.",
+  drv_eng_latest: "Latest visits",
+  drv_eng_more: "More visits",
 };

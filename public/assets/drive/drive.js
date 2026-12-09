@@ -322,6 +322,7 @@ function canWriteHere() {
 async function loadView() {
   const main = qs('#drv-main');
   if (!main) return;
+  if (!['my', 'folder'].includes(dst.view)) trackStop();
   try {
     if (dst.view === 'my' || dst.view === 'folder') {
       const data = await api('GET', `/api/drive/list?parent=${encodeURIComponent(currentParent())}`);
@@ -335,9 +336,9 @@ async function loadView() {
       // stepping out of every share says goodbye.
       // 看着访客的分享,人一进来就开始计,一个文件夹一笔;走出所有分享就是道别。
       if (dst.shareId && data.tracked) {
-        trackStart({ base: `/api/drive/shares/${dst.shareId}`, key: 's:' + dst.shareId })
+        trackStart({ base: `/api/drive/shares/${dst.shareId}`, key: 's:' + dst.shareId, notice: t('pub_tracked_note') })
           .then(() => track.enter({ id: dst.folderId || '', name: (data.path || []).slice(-1)[0]?.name || '' }));
-      } else if (!dst.shareId) trackStop();
+      } else trackStop();
       dst.inTrash = !!data.in_trash;
       renderFolderView(main);
     } else if (dst.view === 'shared') {
@@ -2554,6 +2555,7 @@ function linkCardHtml(s, url) {
         <span class="badge ${s.audience}">${esc(who)}</span>
         <span class="badge role">${esc(t(s.role === 'editor' ? 'drv_role_editor' : 'drv_role_viewer'))}</span>
         ${s.email_gate ? `<span class="badge gate">${esc(t('drv_share_gate_badge'))}</span>` : ''}
+        ${!dead && (s.audience === 'internal' || s.email_gate) ? `<label class="drv-track-toggle"><input type="checkbox" data-track="${esc(s.id)}" ${s.track ? 'checked' : ''}> ${esc(t('drv_share_track'))}</label>` : ''}
         ${s.track ? `<span class="badge track">${icon('eye', 13)} ${esc(t('drv_engage_n', String(s.visits || 0)))}</span>` : ''}
         <span class="st">${esc(stateLbl)}</span>
         <span class="st">${esc(t('drv_share_created', fmtDate(s.created_at)))}${
@@ -2596,7 +2598,7 @@ function renderLinksView(main, shares) {
  * 按发生的顺序讲那次到访的经过 —— 每个文件按名字,开了多久、哪几页在屏幕上停了多久、
  * 一部片子放了多少、下载了什么 —— 以及访客离开时停在哪里。
  */
-async function renderShareDetail(main, s) {
+async function renderShareDetail(main, s, before = '') {
   if (!s) {
     main.innerHTML = `<div id="drv-bar">${barHtml()}</div>
       <div class="drv-scroll drv-links"><div class="drv-empty">${icon('link', 48)}<div>${esc(t('drv_share_items_gone'))}</div></div></div>`;
@@ -2607,24 +2609,36 @@ async function renderShareDetail(main, s) {
     <div class="drv-scroll drv-links drv-engage">
       <a class="drv-back" href="#/drive/links">${icon('back', 16)}<span>${esc(t('drv_links'))}</span></a>
       ${linkCardHtml(s, shareUrl(s))}
-      <div class="drv-engage-head"><h3>${icon('eye', 18)} ${esc(t('drv_engage'))}</h3><span class="drv-dim" id="eng-sum"></span></div>
+      <div class="drv-engage-head"><h3>${icon('eye', 18)} ${esc(t('drv_engage'))}</h3><span class="drv-dim" id="eng-sum"></span>
+        ${s.visits ? `<wa-button id="eng-clear" size="small" class="danger" appearance="plain">${esc(t('drv_eng_clear'))}</wa-button>` : ''}</div>
+      <p class="drv-dim">${esc(t('drv_eng_retention'))}</p>
       <div id="eng-list"><div class="drv-loading"><div class="drv-spin"></div></div></div>
     </div>`;
   bindLinkActions(main);
+  qs('#eng-clear', main)?.addEventListener('click', async () => {
+    if (!(await confirmDialog(t('drv_eng_clear_confirm'), t('drv_eng_clear')))) return;
+    try {
+      await api('POST', `/api/drive/shares/${s.id}/visits/clear`);
+      reload();
+    } catch (e) {
+      toast(tErr(e && e.message), true);
+    }
+  });
   const list = qs('#eng-list', main);
-  if (!s.track) {
+  if (!s.track && !s.visits) {
     list.innerHTML = `<div class="drv-empty">${icon('eye', 40)}<div>${esc(t('drv_engage_off'))}</div></div>`;
     return;
   }
-  let visits = [];
+  let visits = [], next = null;
   try {
-    visits = (await api('GET', `/api/drive/shares/${s.id}/visits`)).visits || [];
+    const page = await api('GET', `/api/drive/shares/${s.id}/visits${before ? '?before=' + encodeURIComponent(before) : ''}`);
+    visits = page.visits || []; next = page.next;
   } catch (e) {
     list.innerHTML = `<div class="drv-empty">${icon('eye', 40)}<div>${esc(tErr(e && e.message))}</div></div>`;
     return;
   }
   if (!list.isConnected) return;
-  qs('#eng-sum', main).textContent = t('drv_engage_n', String(visits.length));
+  qs('#eng-sum', main).textContent = t('drv_engage_n', String(s.visits || visits.length));
   if (!visits.length) {
     list.innerHTML = `<div class="drv-empty">${icon('eye', 40)}<div>${esc(t('drv_engage_none'))}</div></div>`;
     return;
@@ -2650,7 +2664,7 @@ async function renderShareDetail(main, s) {
         <tr class="eng-row" data-vid="${esc(v.id)}">
           <td>${esc(fmtDateTime(v.started_at))}</td>
           <td class="who" title="${esc(v.viewer)}">${esc(v.viewer_name || v.viewer)}</td>
-          <td>${esc(fmtDuration(Math.max(0, v.last_at - v.started_at)))}</td>
+          <td>${esc(fmtDuration(v.active_ms || 0))}</td>
           <td>${esc(device(v))}</td>
           <td>${esc(place(v))}</td>
           <td class="ip">${esc(v.ip)}</td>
@@ -2659,7 +2673,13 @@ async function renderShareDetail(main, s) {
         </tr>
         <tr class="eng-detail" data-for="${esc(v.id)}" hidden><td colspan="9"></td></tr>`).join('')}
       </tbody>
-    </table>`;
+    </table>
+    <div class="drv-engage-head">
+      ${before ? `<wa-button id="eng-latest" size="small">${esc(t('drv_eng_latest'))}</wa-button>` : ''}
+      ${next ? `<wa-button id="eng-more" size="small">${esc(t('drv_eng_more'))}</wa-button>` : ''}
+    </div>`;
+  qs('#eng-latest', main)?.addEventListener('click', () => renderShareDetail(main, s));
+  qs('#eng-more', main)?.addEventListener('click', () => renderShareDetail(main, s, next));
   list.addEventListener('click', async (e) => {
     const row = e.target.closest('.eng-row');
     if (!row) return;
@@ -2673,8 +2693,14 @@ async function renderShareDetail(main, s) {
     const cell = det.firstElementChild;
     cell.innerHTML = `<div class="drv-loading"><div class="drv-spin"></div></div>`;
     try {
-      const got = await api('GET', `/api/drive/shares/${s.id}/visits/${vid}`);
-      cell.innerHTML = storyHtml(got.visit, got.events || []);
+      const events = [];
+      let got, after = 0;
+      do {
+        got = await api('GET', `/api/drive/shares/${s.id}/visits/${vid}${after ? '?after=' + after : ''}`);
+        events.push(...(got.events || [])); after = got.next;
+      } while (after);
+      events.sort((a, b) => a.at - b.at);
+      cell.innerHTML = storyHtml(got.visit, events);
       det.dataset.loaded = '1';
     } catch (err) {
       cell.innerHTML = `<div class="drv-dim">${esc(tErr(err && err.message))}</div>`;
@@ -2737,10 +2763,15 @@ function storyHtml(visit, events) {
  *  复制、撤销、移除。分享卡片与 AI 卡片上是同样这三个动作 ——
  *  两种卡片的差别在于它们说了什么,而不在于你能拿它们怎么办。 */
 function bindLinkActions(main) {
+  qsa('[data-track]', main).forEach((cb) => cb.addEventListener('change', async () => {
+    cb.disabled = true;
+    try { await api('PUT', `/api/drive/shares/${cb.dataset.track}`, { track: cb.checked }); reload(); }
+    catch (e) { cb.checked = !cb.checked; cb.disabled = false; toast(e.message, true); }
+  }));
   // The card itself opens the link's visits; its buttons keep doing their own jobs.
   // 卡片本身打开这条链接的到访记录;上面的按钮各忙各的。
   qsa('[data-open]', main).forEach((card) => card.addEventListener('click', (e) => {
-    if (e.target.closest('wa-button, button, a, input')) return;
+    if (e.target.closest('wa-button, button, a, input, label')) return;
     if (location.hash.startsWith('#/drive/links/')) return;
     navigate(`#/drive/links/${encodeURIComponent(card.dataset.open)}`);
   }));
@@ -2928,9 +2959,6 @@ function openPreview(node) {
 /** Same overlay for an arbitrary file list -- arc.js feeds archive entries through here
  *  同一预览层接受任意文件列表 —— arc.js 的压缩包条目走这里 */
 export function openPreviewFor(files, node) {
-  // Opened from "shared with me": the file knows which share it came through.
-  // 从「共享给我」打开的:文件自己知道它是经哪条分享来的。
-  if (node.share_id && node.track) trackStart({ base: `/api/drive/shares/${node.share_id}`, key: 's:' + node.share_id });
   const idx = Math.max(0, files.findIndex((n) => n.id === node.id));
   pv?.el?.remove();
   pv = { list: files.length ? files : [node], idx, el: document.createElement('div'), vers: null, verSel: null };
@@ -4624,6 +4652,11 @@ async function showSub(id) {
 
 async function paintPreview() {
   const n = pv.list[pv.idx];
+  // Arrow navigation can cross shares in the shared-with-me list.
+  if (n.share_id) {
+    if (n.track) trackStart({ base: `/api/drive/shares/${n.share_id}`, key: 's:' + n.share_id, notice: t('pub_tracked_note') });
+    else trackStop();
+  }
   track.open(n);
   destroyPdfPreview();
   pvRich?.destroy?.();

@@ -22,147 +22,217 @@
 
 const HEARTBEAT_MS = 30 * 1000;
 const FLUSH_MS = 4 * 1000;
-const PAGE_MIN_MS = 400;          // a page glimpsed for less is not a page read / 看不到这么久的一页不算读过
+const IDLE_MS = 30 * 60 * 1000;
+const PAGE_MIN_MS = 400;
 const MEDIA_REPORT_MS = 10 * 1000;
-
 let cur = null;
-
 const json = (o) => JSON.stringify(o);
 const nodeRef = (n) => ({ node: n?.id || '', name: n?.name || '' });
+const visible = () => document.visibilityState !== 'hidden';
 
-/** Begin a visit to one share, or carry on the one this browser session already has there.
- *  开始对一条分享的到访;这个浏览器会话里已经有一次的话,就接着那一次。 */
-export async function trackStart({ base, key, hints = {} }) {
-  if (cur && cur.key === key) return cur;
-  if (cur) trackStop();
-  const h = {
-    ...hints,
-    platform: navigator.userAgentData?.platform || navigator.platform || '',
-    mobile: !!navigator.userAgentData?.mobile,
-    touch: navigator.maxTouchPoints || 0,
-    screen: [screen.width, screen.height],
-    lang: navigator.language,
-    tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
-  };
-  const me = { base, key, vid: null, queue: [], timer: 0, beat: 0, node: null, nodeAt: 0, page: 0, pageAt: 0, total: 0, screen: false, media: new Map(), undo: [] };
-  cur = me;
+/** Local clocks advance only while the page is visible. Heartbeats report a cumulative total,
+ *  so a network retry cannot inflate it. Server-side resume also checks the verified identity.
+ *  本地时钟只在页面可见时前进;心跳上报累计值,网络重试不会膨胀。续用还须过服务端身份校验。 */
+function account(me = cur) {
+  if (!me) return;
+  const t = Date.now();
+  const ms = me.clockAt === null ? 0 : Math.max(0, t - me.clockAt);
+  me.activeMs += ms;
+  if (me.node) me.nodeMs += ms;
+  if (me.node && me.page) me.pageMs += ms;
+  me.clockAt = visible() && !me.left ? t : null;
+}
+
+function remember(me) {
+  try { sessionStorage.setItem('cf_visit:' + me.key, json({ vid: me.vid })); } catch {}
+}
+
+async function beginVisit(me, resume) {
   try {
-    // A reload within the same browser session is the same person still here, not a new arrival.
-    // 同一个浏览器会话里的一次刷新,是同一个人还在,不是又来了一个。
-    let saved = null;
-    try { saved = JSON.parse(sessionStorage.getItem('cf_visit:' + key) || 'null'); } catch { /* no session memory */ }
-    if (saved?.vid) {
-      const r = await fetch(`${base}/visit/${encodeURIComponent(saved.vid)}/events`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: json({ events: [{ kind: 'resume' }] }),
-      });
-      if (r.ok) me.vid = saved.vid;
-    }
-    if (!me.vid) {
-      const r = await fetch(`${base}/visit`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: json({ hints: h }) });
-      if (!r.ok) { if (cur === me) cur = null; return null; }
-      const j = await r.json();
-      if (!j.id) { if (cur === me) cur = null; return null; }
-      me.vid = j.id;
-      try { sessionStorage.setItem('cf_visit:' + key, json({ vid: j.id })); } catch { /* then a reload is a new visit */ }
-    }
+    const r = await fetch(`${me.base}/visit`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: json({ hints: me.hints, resume }),
+    });
+    if (!r.ok) throw new Error('visit unavailable');
+    const j = await r.json();
+    if (!j.id) throw new Error('visit unavailable');
+    me.vid = j.id;
+    if (cur !== me) { if (me.left) flush(true, me); return null; }
+    me.activeMs += Number(j.active_ms) || 0;
+    me.lastContact = Date.now();
+    remember(me);
+    if (j.resumed) push({ kind: 'resume' });
+    if (me.queue.length) schedule(me);
+    return me;
   } catch {
-    if (cur === me) cur = null;
+    if (cur === me) { dispose(me); cur = null; }
     return null;
   }
-  if (cur !== me) return null;                       // somebody started another share meanwhile
-  const onHide = () => { if (document.visibilityState === 'hidden') { flushPage(); flushMedia(); flush(true); } };
-  const onGone = () => leave();
-  document.addEventListener('visibilitychange', onHide);
-  window.addEventListener('pagehide', onGone);
-  me.undo.push(() => document.removeEventListener('visibilitychange', onHide), () => window.removeEventListener('pagehide', onGone));
-  me.beat = setInterval(() => { if (document.visibilityState === 'visible') push({ kind: 'beat' }, true); }, HEARTBEAT_MS);
-  return me;
 }
 
-/** The visitor is leaving the share: say goodbye with what was on screen, then forget everything.
- *  访客要离开这条分享了:带着屏幕上的东西道个别,然后把一切忘掉。 */
+export async function trackStart({ base, key, hints = {}, notice = '' }) {
+  if (cur?.key === key) return cur.ready;
+  trackStop();
+  const h = { ...hints, platform: navigator.userAgentData?.platform || navigator.platform || '',
+    mobile: !!navigator.userAgentData?.mobile, touch: navigator.maxTouchPoints || 0,
+    screen: [screen.width, screen.height], lang: navigator.language, tz: Intl.DateTimeFormat().resolvedOptions().timeZone };
+  const me = { base, key, hints: h, vid: null, queue: [], timer: 0, beat: 0, node: null,
+    nodeMs: 0, page: 0, pageMs: 0, total: 0, screen: false, activeMs: 0,
+    clockAt: visible() ? Date.now() : null, lastContact: Date.now(), left: false,
+    media: new Map(), undo: [], watchers: [], pending: null, sending: null, ready: null };
+  cur = me;
+  let saved;
+  try { saved = JSON.parse(sessionStorage.getItem('cf_visit:' + key) || 'null'); } catch {}
+  me.ready = beginVisit(me, saved?.vid || '');
+  if (notice) {
+    const el = document.createElement('div');
+    el.className = 'drv-track-notice'; el.setAttribute('role', 'status'); el.textContent = notice;
+    document.body.appendChild(el); me.undo.push(() => el.remove());
+  }
+  const onVisibility = () => {
+    account();
+    if (!visible()) { flushPage(); flushMedia(); pulse(); flush(true); }
+    else if (Date.now() - me.lastContact >= IDLE_MS) restart(me);
+  };
+  const onGone = (e) => leave(!!e.persisted);
+  const onBack = (e) => {
+    if (!e.persisted || cur !== me) return;
+    me.left = false;
+    me.clockAt = visible() ? Date.now() : null;
+    restart(me);
+  };
+  const onRoute = () => {
+    const hash = location.hash;
+    const inside = key.startsWith('p:') ? hash.startsWith('#/p/' + encodeURIComponent(key.slice(2)))
+      : /^#\/(drive|view|watch)(?:\/|$)/.test(hash);
+    if (!inside) trackStop();
+  };
+  for (const [target, event, cb] of [[document, 'visibilitychange', onVisibility], [window, 'pagehide', onGone],
+    [window, 'pageshow', onBack], [window, 'hashchange', onRoute]]) {
+    target.addEventListener(event, cb);
+    me.undo.push(() => target.removeEventListener(event, cb));
+  }
+  me.beat = setInterval(() => { if (visible() && !me.left) { flushPage(); flushMedia(); pulse(); flush(); } }, HEARTBEAT_MS);
+  return me.ready;
+}
+
+// Keep the displayed file and its watchers across an idle break; the new visit gets its own
+// opening event and counters. A background tab's dormant time never enters either visit.
+// 空闲分段保留屏幕上的文件及观察器;新到访有自己的打开事件与计数,后台休眠不计入两边。
+function restart(me) {
+  if (cur !== me || !me.vid) return;
+  const snapshot = me.node || me.backNode;
+  me.vid = null;
+  me.activeMs = me.nodeMs = me.pageMs = 0;
+  me.queue = [];
+  me.pending = null;
+  me.clockAt = visible() ? Date.now() : null;
+  me.ready = beginVisit(me, '');
+  if (snapshot) {
+    me.node = snapshot;
+    push({ kind: 'open', ...nodeRef(snapshot) });
+    for (const m of me.media.values()) m.reset();
+  } else if (me.folder) push({ kind: 'enter', ...nodeRef(me.folder) });
+}
+
 export function trackStop() {
   if (!cur) return;
+  const me = cur;
   leave();
-  teardown();
-}
-
-function teardown() {
-  if (!cur) return;
-  clearInterval(cur.beat);
-  clearTimeout(cur.timer);
-  for (const u of cur.undo) { try { u(); } catch { /* already gone */ } }
+  dispose(me);
   cur = null;
 }
-
-/** What is on screen now: the open file and its page, or else the folder being looked at.
- *  此刻屏幕上是什么:开着的文件和它的页,否则就是正在看的那个文件夹。 */
+function dispose(me) {
+  clearInterval(me.beat); clearTimeout(me.timer);
+  for (const u of [...me.undo, ...me.watchers]) { try { u(); } catch {} }
+}
 function where() {
   if (!cur) return {};
-  if (!cur.node) return cur.folder ? { node: cur.folder.id || '', name: cur.folder.name || '', folder: true } : {};
-  const w = { ...nodeRef(cur.node) };
-  if (cur.page) { w.page = cur.page; w.total = cur.total; if (cur.screen) w.screen = true; }
-  return w;
+  if (!cur.node) return cur.folder ? { ...nodeRef(cur.folder), folder: true } : {};
+  return { ...nodeRef(cur.node), ...(cur.page ? { page: cur.page, total: cur.total, ...(cur.screen ? { screen: true } : {}) } : {}) };
 }
-
-function leave() {
-  if (!cur || !cur.vid) return;
-  closeCurrent();
-  push({ kind: 'leave', detail: { where: where() } });
+function pulse(kind = 'beat', atWhere = where()) {
+  account();
+  push({ kind, detail: { active_ms: Math.round(cur?.activeMs || 0), where: atWhere } });
+}
+function leave(keepWatchers = false) {
+  if (!cur || cur.left) return;
+  const place = where();
+  cur.backNode = cur.node;
+  if (keepWatchers) { account(); flushPage(); flushMedia(); if (cur.node) push({ kind: 'close', ...nodeRef(cur.node), detail: { ms: Math.round(cur.nodeMs) } }); } else closeCurrent();
+  pulse('leave', place);
+  cur.left = true;
+  cur.clockAt = null;
   flush(true);
 }
-
-function push(ev, now = false) {
-  if (!cur || !cur.vid) return;
-  cur.queue.push(ev);
-  if (now) flush();
-  else if (!cur.timer) cur.timer = setTimeout(() => flush(), FLUSH_MS);
+function schedule(me) {
+  if (!me.timer && !me.left) me.timer = setTimeout(() => { me.timer = 0; flush(); }, FLUSH_MS);
 }
-
-function flush(beacon = false) {
-  if (!cur || !cur.vid) return;
-  clearTimeout(cur.timer);
-  cur.timer = 0;
-  const events = cur.queue.splice(0, 50);
-  if (!events.length) return;
-  const url = `${cur.base}/visit/${encodeURIComponent(cur.vid)}/events`;
-  const body = json({ events });
-  if (beacon && navigator.sendBeacon) {
-    if (navigator.sendBeacon(url, new Blob([body], { type: 'application/json' }))) return;
+function push(ev, immediately = false) {
+  if (!cur) return;
+  cur.queue.push({ ...ev, id: crypto.randomUUID(), at: Date.now() });
+  if (immediately) flush(); else schedule(cur);
+}
+function batchOf(me) {
+  const events = [];
+  while (me.queue.length && events.length < 50) {
+    const ev = me.queue[0];
+    if (events.length && new Blob([json({ events: [...events, ev] })]).size > 45000) break;
+    events.push(me.queue.shift());
   }
-  fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: true }).catch(() => {});
+  return events;
 }
-
+function flush(beacon = false, me = cur) {
+  if (!me) return;
+  clearTimeout(me.timer); me.timer = 0;
+  // The preview can open before the visit request returns. Its events are queued, not lost.
+  // 预览可能先于到访请求打开,这期间的动作排队,不丢弃。
+  if (!me.vid) { if (me.ready) me.ready.then(() => { if (cur === me) flush(beacon); }); return; }
+  const url = `${me.base}/visit/${encodeURIComponent(me.vid)}/events`;
+  if (beacon) {
+    const send = (events) => {
+      if (!events?.length) return;
+      const body = json({ events });
+      if (navigator.sendBeacon?.(url, new Blob([body], { type: 'application/json' }))) return;
+      fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: true }).catch(() => {});
+    };
+    send(me.pending);
+    while (me.queue.length) send(batchOf(me));
+    return;
+  }
+  if (me.sending || !me.queue.length) return;
+  const events = batchOf(me);
+  me.pending = events;
+  me.sending = fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: json({ events }), keepalive: true })
+    .then((r) => {
+      if (r.status === 409) { if (cur === me) restart(me); return; }
+      if (!r.ok) {
+        if (r.status === 401 || r.status === 403 || r.status === 404) { if (cur === me) { dispose(me); cur = null; } return; }
+        throw new Error('retry');
+      }
+      me.lastContact = Date.now();
+    }).catch(() => { if (cur === me && !me.left) me.queue.unshift(...events); })
+    .finally(() => { me.pending = null; me.sending = null; if (cur === me && me.queue.length) schedule(me); });
+}
 function flushPage() {
   if (!cur?.node || !cur.page) return;
-  const ms = Date.now() - cur.pageAt;
-  if (ms >= PAGE_MIN_MS) {
-    push({ kind: 'page', ...nodeRef(cur.node), detail: { page: cur.page, total: cur.total, ms, ...(cur.screen ? { screen: true } : {}) } });
+  account();
+  if (cur.pageMs >= PAGE_MIN_MS) {
+    push({ kind: 'page', ...nodeRef(cur.node), detail: { page: cur.page, total: cur.total, ms: Math.round(cur.pageMs), ...(cur.screen ? { screen: true } : {}) } });
+    cur.pageMs = 0;
   }
-  cur.pageAt = Date.now();
 }
-
-function flushMedia() {
-  if (!cur) return;
-  for (const m of cur.media.values()) m.report();
-}
-
+function flushMedia() { if (cur) for (const m of cur.media.values()) m.report(); }
 function dropWatchers() {
   if (!cur) return;
-  for (const u of cur.undo.splice(2)) { try { u(); } catch { /* fine */ } }   // the first two are the page's own
+  for (const u of cur.watchers.splice(0)) { try { u(); } catch {} }
   cur.media.clear();
 }
-
 function closeCurrent() {
   if (!cur?.node) return;
-  flushPage();
-  flushMedia();
-  push({ kind: 'close', ...nodeRef(cur.node), detail: { ms: Date.now() - cur.nodeAt } });
+  account(); flushPage(); flushMedia();
+  push({ kind: 'close', ...nodeRef(cur.node), detail: { ms: Math.round(cur.nodeMs) } });
   dropWatchers();
-  cur.node = null;
-  cur.page = 0;
-  cur.total = 0;
-  cur.screen = false;
+  cur.node = null; cur.page = 0; cur.total = 0; cur.screen = false; cur.nodeMs = cur.pageMs = 0;
 }
 
 export const track = {
@@ -177,11 +247,12 @@ export const track = {
   /** A file came on screen. The same file again -- a version switch, a redraw -- is not a new opening.
    *  一个文件上了屏幕。同一个文件再来一次 —— 换版本、重画 —— 不算又打开了一次。 */
   open(node) {
-    if (!cur?.vid || !node) return;
+    if (!cur || !node) return;
     if (cur.node && cur.node.id === node.id) return;
     closeCurrent();
+    account();
     cur.node = { id: node.id, name: node.name };
-    cur.nodeAt = Date.now();
+    cur.nodeMs = 0;
     push({ kind: 'open', ...nodeRef(node), detail: { mime: node.mime || '', size: node.size || 0, kind: node.kind || 'file' } });
   },
 
@@ -203,7 +274,7 @@ export const track = {
     flushPage();
     cur.page = p;
     cur.screen = screen;
-    cur.pageAt = Date.now();
+    cur.pageMs = 0;
   },
 
   /** Pages that are elements -- PDF pages, slides, diagram pages -- watched for which one fills
@@ -227,7 +298,7 @@ export const track = {
       if (best) track.page(node, els.indexOf(best) + 1, els.length);
     }, { threshold: [0, 0.25, 0.5, 0.75, 1] });
     els.forEach((el) => io.observe(el));
-    cur.undo.push(() => io.disconnect());
+    cur.watchers.push(() => io.disconnect());
     let scroller = els[0].parentElement;
     while (scroller && scroller !== document.body && scroller.scrollHeight <= scroller.clientHeight + 1) scroller = scroller.parentElement;
     const frame = scroller && scroller !== document.body ? scroller : null;
@@ -246,7 +317,7 @@ export const track = {
     };
     const onScroll = () => { if (!timer) timer = setTimeout(() => { timer = 0; measure(); }, 200); };
     (frame || window).addEventListener('scroll', onScroll, { passive: true });
-    cur.undo.push(() => { (frame || window).removeEventListener('scroll', onScroll); clearTimeout(timer); });
+    cur.watchers.push(() => { (frame || window).removeEventListener('scroll', onScroll); clearTimeout(timer); });
     measure();
   },
 
@@ -256,14 +327,17 @@ export const track = {
     if (!cur?.node || cur.node.id !== node.id || !scroller) return;
     let timer = 0;
     const read = () => {
-      const h = scroller.clientHeight || 1;
-      const total = Math.max(1, Math.ceil((scroller.scrollHeight || h) / h));
-      const p = Math.min(total, Math.floor((scroller.scrollTop || 0) / h) + 1);
+      const page = document.body.classList.contains('fv-solo');
+      const view = page ? document.scrollingElement : scroller;
+      const h = (page ? innerHeight : scroller.clientHeight) || 1;
+      const total = Math.max(1, Math.ceil((view.scrollHeight || h) / h));
+      const p = Math.min(total, Math.floor((view.scrollTop || 0) / h) + 1);
       track.page(node, p, total, true);
     };
     const onScroll = () => { if (!timer) timer = setTimeout(() => { timer = 0; read(); }, 250); };
-    scroller.addEventListener('scroll', onScroll, { passive: true });
-    cur.undo.push(() => { scroller.removeEventListener('scroll', onScroll); clearTimeout(timer); });
+    const target = document.body.classList.contains('fv-solo') ? window : scroller;
+    target.addEventListener('scroll', onScroll, { passive: true });
+    cur.watchers.push(() => { target.removeEventListener('scroll', onScroll); clearTimeout(timer); });
     read();
   },
 
@@ -279,7 +353,7 @@ export const track = {
     };
     const mo = new MutationObserver(read);
     tabs.forEach((t) => mo.observe(t, { attributes: true, attributeFilter: ['class'] }));
-    cur.undo.push(() => mo.disconnect());
+    cur.watchers.push(() => mo.disconnect());
     read();
   },
 
@@ -300,22 +374,26 @@ export const track = {
         pos: Math.round(el.currentTime || 0), dur: Math.round(el.duration || 0), played: Math.round(st.played), ended: st.ended,
       } });
     };
+    const reset = () => { st.last = el.currentTime || 0; };
     const tick = () => {
       const t = el.currentTime || 0;
-      if (!el.paused && st.last && t > st.last) st.played += Math.min(1.5, t - st.last);
+      if (!el.paused && !el.seeking && st.last && t > st.last) st.played += Math.min(1.5, t - st.last);
       st.last = t;
       if (Date.now() - st.sent > MEDIA_REPORT_MS) report();
     };
     const onEnd = () => { st.ended = true; report(); };
     el.addEventListener('timeupdate', tick);
     el.addEventListener('pause', report);
+    el.addEventListener('seeking', reset);
+    el.addEventListener('seeked', reset);
+    el.addEventListener('play', reset);
     el.addEventListener('ended', onEnd);
-    cur.media.set(el, { report });
-    cur.undo.push(() => { el.removeEventListener('timeupdate', tick); el.removeEventListener('pause', report); el.removeEventListener('ended', onEnd); el.__tracked = false; });
+    cur.media.set(el, { report, reset() { st.played = st.reported = 0; st.ended = false; reset(); } });
+    cur.watchers.push(() => { el.removeEventListener('timeupdate', tick); el.removeEventListener('pause', report); el.removeEventListener('ended', onEnd); el.removeEventListener('seeking', reset); el.removeEventListener('seeked', reset); el.removeEventListener('play', reset); el.__tracked = false; });
   },
 
   download(node) {
-    if (!cur?.vid || !node) return;
+    if (!cur || !node) return;
     push({ kind: 'download', ...nodeRef(node), detail: { mime: node.mime || '', size: node.size || 0, kind: node.kind || 'file' } }, true);
   },
 };

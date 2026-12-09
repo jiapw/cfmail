@@ -1704,4 +1704,9 @@ export default {
   e_meet_aud_queue_full: "申請發言的人太多了,請稍後再試",
   e_meet_aud_gone: "對方已經離開",
   e_meet_host_absent: "主持人不在會場,暫時無法上台",
+  drv_eng_clear: "清空造訪記錄",
+  drv_eng_clear_confirm: "刪除這條分享的全部造訪記錄？此操作無法復原。",
+  drv_eng_retention: "造訪記錄保留 90 天，停留時間只計算頁面可見的時間。",
+  drv_eng_latest: "最新造訪",
+  drv_eng_more: "更多造訪",
 };

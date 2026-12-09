@@ -27,7 +27,7 @@ import { t, tErr } from '../i18n.js';
 import { esc, icon, qs } from '../ui.js';
 import { store, navigate } from '../app.js';
 import { dlUrl, metaUrl, useDriveSource, usePubSource } from './fsrc.js';
-import { track, trackStart } from './track.js';
+import { track, trackStart, trackStop } from './track.js';
 import { lerp, measure, scanBlocks, tagLines } from '../md/anchor.js';
 import { docClick, ensureCss as ensureMdCss, loadLibs, mdFragment } from '../md/render.js';
 import { joinPresentation } from '../edit/present.js';
@@ -186,7 +186,8 @@ export async function renderWatch(token, id, lead) {
     if (!node || node.kind !== 'file') throw new Error('e_drive_not_found');
     // A member arriving straight at this page: the share that let them in starts counting here.
     // 直接到达这一页的成员:放他进来的那条分享从这里开始计。
-    if (!token && meta.share_id && meta.tracked) await trackStart({ base: `/api/drive/shares/${meta.share_id}`, key: 's:' + meta.share_id });
+    if (!token && !meta.tracked) trackStop();
+    if (!token && meta.share_id && meta.tracked) await trackStart({ base: `/api/drive/shares/${meta.share_id}`, key: 's:' + meta.share_id, notice: t('pub_tracked_note') });
     const r = await fetch(dlUrl(id, 1, node.ver_head || node.updated_at || ''));
     if (!r.ok) throw new Error('e_drive_not_found');
     src = new TextDecoder('utf-8').decode(await r.arrayBuffer());

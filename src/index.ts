@@ -21,6 +21,7 @@ import { driveCronDaily, driveCronHourly } from './drive';
 import { meetCronHourly } from './meet';
 import { processOutbox } from './send';
 import { now, uid } from './util';
+import { purgeVisits } from './track';
 
 async function handleEmail(message: ForwardableEmailMessage, env: Env, _ctx: ExecutionContext): Promise<void> {
   const mb = await findMailboxByAddress(env, message.to);
@@ -87,6 +88,7 @@ async function runCron(env: Env): Promise<void> {
     // Drive: abort multipart uploads that never completed
     // 网盘:中止一直没完成的分片上传
     await driveCronHourly(env);
+    await purgeVisits(env);
     // Meetings: end the ones long past, close sittings whose room vanished
     // 会议:替早已过期的结束,替房间不辞而别的那一场关门
     await meetCronHourly(env).catch(() => {});

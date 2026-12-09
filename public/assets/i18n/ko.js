@@ -1704,4 +1704,9 @@ export default {
   e_meet_aud_queue_full: "발언 신청이 너무 많습니다. 나중에 다시 시도하세요",
   e_meet_aud_gone: "상대방이 이미 나갔습니다",
   e_meet_host_absent: "주최자가 회의실에 없어 지금은 무대에 오를 수 없습니다",
+  drv_eng_clear: "방문 기록 지우기",
+  drv_eng_clear_confirm: "이 공유의 방문 기록을 모두 삭제할까요? 되돌릴 수 없습니다.",
+  drv_eng_retention: "방문 기록은 90일간 보관됩니다. 체류 시간은 페이지가 보이는 시간만 계산합니다.",
+  drv_eng_latest: "최근 방문",
+  drv_eng_more: "방문 더 보기",
 };

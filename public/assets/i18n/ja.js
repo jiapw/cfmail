@@ -1704,4 +1704,9 @@ export default {
   e_meet_aud_queue_full: "発言申請が多すぎます。しばらくしてからもう一度お試しください",
   e_meet_aud_gone: "相手はすでに退出しました",
   e_meet_host_absent: "主催者が会場にいないため、今は登壇できません",
+  drv_eng_clear: "訪問履歴を消去",
+  drv_eng_clear_confirm: "この共有の訪問履歴をすべて削除しますか？元に戻せません。",
+  drv_eng_retention: "訪問履歴は90日間保存されます。滞在時間はページが表示されている時間のみです。",
+  drv_eng_latest: "最新の訪問",
+  drv_eng_more: "さらに表示",
 };
