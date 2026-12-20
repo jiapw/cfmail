@@ -4,6 +4,7 @@ import { t, tStored } from './i18n.js';
 import { store, showMail, loadFolders, navigate, refreshMe, folderName, setTitle, openCompose, bindCollapsingTopbar } from './app.js';
 
 import { sanitizeQuoteHtml, htmlToPlainText } from './richtext.js';
+import { replyTarget } from './mail-reply.js';
 
 // The three things a mailbox can say about a correspondent. Kept in step with Trust in
 // src/types.ts; anything else read off the wire is treated as unknown, never as trusted.
@@ -1204,7 +1205,7 @@ function bindThread(tid, msgs, backFolder) {
     if (!text && !replyAtts.length) return toast(t('empty_reply'), true);
     if (replyAtts.some((a) => !a.done)) return toast(t('atts_uploading'), true);
     const last = [...msgs].reverse().find((x) => x.direction === 'in') || msgs[msgs.length - 1];
-    const to = last.direction === 'in' ? last.from_addr : (last.to || []).map((a) => a.addr).join(', ');
+    const to = replyTarget(last);
     try {
       const r = await api('POST', `/api/mailboxes/${store.mbId}/send`, {
         to,
@@ -1247,7 +1248,7 @@ async function fetchQuote(m, attribution) {
 }
 
 async function replyTo(m, text = '', atts = []) {
-  const to = m.direction === 'in' ? m.from_addr : (m.to || []).map((a) => a.addr).join(', ');
+  const to = replyTarget(m);
   const quote = await fetchQuote(m, t('quote_attr', fmtDateTime(m.date), m.from_name || m.from_addr, m.from_addr));
   openCompose({
     mbId: store.mbId,
