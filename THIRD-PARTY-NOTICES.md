@@ -12,9 +12,9 @@ Most components are permissively licensed (MIT / MIT-0 / BSD-3-Clause / Apache-2
 
 ## 1. Components loaded directly by the browser / 浏览器直接加载的组件
 
-These live under `public/vendor/` at runtime and are served to end users, so **their copyright notices must be preserved**. All but one are **not** committed to this repository — `scripts/sync-vendor.mjs` copies them from `node_modules` (see [README](README.md#local-development--本地开发)). The exception is `libav-full/`, which no npm package contains and which therefore has to be built and committed; its entry below says why.
+These live under `public/vendor/` at runtime and are served to end users, so **their copyright notices must be preserved**. All but one are **not** committed to this repository — `scripts/sync-vendor.mjs` copies them from `node_modules` (see [Quick start](README.md#quick-start)). The exception is `libav-full/`, which no npm package contains and which therefore has to be built and committed; its entry below says why.
 
-这些组件在运行时位于 `public/vendor/`,会随部署发给终端用户,**它们的版权声明必须保留**。除一个之外,它们都**不在本仓库里** —— 由 `scripts/sync-vendor.mjs` 从 `node_modules` 拷贝。那个例外是 `libav-full/`:没有任何 npm 包含有它,因此只能构建出来并提交入库;下文它的条目说明了原因。
+这些组件在运行时位于 `public/vendor/`,会随部署发给终端用户,**它们的版权声明必须保留**。除一个之外,它们都**不在本仓库里** —— 由 `scripts/sync-vendor.mjs` 从 `node_modules` 拷贝（见[快速开始](README.zh-CN.md#快速开始)）。那个例外是 `libav-full/`:没有任何 npm 包含有它,因此只能构建出来并提交入库;下文它的条目说明了原因。
 
 ### Web Awesome → `public/vendor/wa/`
 

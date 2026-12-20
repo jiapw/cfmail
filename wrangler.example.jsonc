@@ -10,7 +10,7 @@
 //     cp wrangler.example.jsonc wrangler.jsonc
 //
 // See README.md for the full deployment walkthrough.
-// 完整部署步骤见 README.md。
+// 完整部署步骤见 README.zh-CN.md。
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "cfmail",
